@@ -1,0 +1,134 @@
+"""Linear Time-Varying Model Predictive Control (LTV-MPC) for trajectory tracking.
+
+Solves a constrained QP at each timestep:
+    min  Σ ||z_k - z_ref_k||²_Q  +  Σ ||u_k - u_ref_k||²_R  +  Σ ||u_k - u_{k-1}||²_Rd
+    s.t. z_{k+1} = A z_k + B u_k   (linearized bicycle model)
+         u_min ≤ u_k ≤ u_max
+"""
+
+import numpy as np
+from typing import Tuple, Optional
+from vehicle_model import BicycleModel
+from controllers.base import Controller
+
+
+class MPCController(Controller):
+    def __init__(
+        self,
+        model: BicycleModel,
+        horizon: int = 20,
+        Q: np.ndarray = None,
+        R: np.ndarray = None,
+        Rd: np.ndarray = None,
+        u_min: np.ndarray = None,
+        u_max: np.ndarray = None,
+    ):
+        self.model = model
+        self.N = horizon
+        self.nx = model.get_state_dim()
+        self.nu = model.get_control_dim()
+
+        self.Q = Q if Q is not None else np.diag([10.0, 10.0, 1.0, 5.0])
+        self.R = R if R is not None else np.diag([0.1, 0.5])
+        self.Rd = Rd if Rd is not None else np.diag([0.05, 0.2])
+        self.u_min = u_min if u_min is not None else np.array([-3.0, -0.6])
+        self.u_max = u_max if u_max is not None else np.array([1.5, 0.6])
+
+        self.prev_control = np.zeros(self.nu)
+
+    @property
+    def name(self) -> str:
+        return f"MPC (N={self.N})"
+
+    def _build_qp(self, state: np.ndarray, ref_traj: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """Construct dense QP matrices via state-space rollout.
+
+        ref_traj shape: (N+1, nx) — reference states for k=0..N
+
+        Rollout:  Z = Phi * z0 + Gamma * U
+        where Z = [z1; z2; ...; zN], U = [u0; u1; ...; u_{N-1}]
+
+        Cost = Σ||zk - ref_k||²_Q + Σ||uk||²_R + Σ||uk - u_{k-1}||²_Rd
+        """
+        N, nx, nu = self.N, self.nx, self.nu
+
+        # Linearize once around current state (not re-linearizing along horizon)
+        A, B = self.model.linearize(state, self.prev_control)
+
+        # ---- Build Gamma matrix: Z = Gamma * U + (Phi * z0) ----
+        # Gamma shape: (N * nx) x (N * nu)
+        # Gamma(i,j) block = A^{i-1-j} * B  for i > j, else 0
+        Gamma = np.zeros((N * nx, N * nu))
+        for i in range(N):          # state row block
+            for j in range(i + 1):  # control col block (causal: j <= i)
+                power = i - 1 - j
+                if power >= 0:
+                    Gamma[i * nx:(i + 1) * nx, j * nu:(j + 1) * nu] = np.linalg.matrix_power(A, power) @ B
+
+        # ---- Build Phi matrix: free response ----
+        Phi = np.zeros((N * nx, nx))
+        for i in range(N):
+            Phi[i * nx:(i + 1) * nx, :] = np.linalg.matrix_power(A, i + 1)
+
+        # ---- Cost matrices ----
+        # Qbar: block diag(Q, Q, ..., Q_terminal)
+        Qbar = np.kron(np.eye(N), self.Q)
+
+        # Rbar: block diag(R, ..., R)
+        Rbar = np.kron(np.eye(N), self.R)
+
+        # Rate cost: penalize ||u_k - u_{k-1}||²_Rd
+        # This becomes: U^T D^T Rdbar D U - 2 u_prev^T Rd_first u_0
+        D_diff = np.eye(N * nu) - np.eye(N * nu, k=-nu)
+        Rdbar = np.kron(np.eye(N), self.Rd)
+
+        # ---- Reference error ----
+        # ref_traj has N+1 entries (k=0..N), we need k=1..N for state error
+        Z_ref = ref_traj[1:].ravel()               # (N*nx,)
+        z0 = state.ravel()                         # (nx,)
+
+        # Free response (without control)
+        Z_free = (Phi @ z0).ravel()                 # (N*nx,)
+        error_free = Z_free - Z_ref                # (N*nx,)
+
+        # H = 2 * (Gamma^T Qbar Gamma + Rbar + D_diff^T Rdbar D_diff)
+        H = 2 * (Gamma.T @ Qbar @ Gamma + Rbar + D_diff.T @ Rdbar @ D_diff)
+        # g = 2 * Gamma^T Qbar @ error_free - 2 * D_diff^T Rdbar @ u_prev_first
+        u_prev_first = np.zeros(N * nu)
+        u_prev_first[:nu] = self.prev_control
+        g = 2 * (Gamma.T @ Qbar @ error_free) - 2 * (D_diff.T @ Rdbar @ u_prev_first)
+
+        # Ensure symmetry
+        H = (H + H.T) / 2
+        g = g.flatten()
+
+        return H, g
+
+    def solve(self, state: np.ndarray, ref_traj: np.ndarray,
+              prev_control: np.ndarray = None) -> Optional[np.ndarray]:
+        """Solve the constrained QP. Returns optimal control sequence (N, nu), or None."""
+        if prev_control is not None:
+            self.prev_control = prev_control
+
+        N, nu = self.N, self.nu
+        H, g = self._build_qp(state, ref_traj)
+
+        # Box constraints: u_min ≤ u_k ≤ u_max for each timestep
+        bounds = [(self.u_min[j], self.u_max[j]) for _ in range(N) for j in range(nu)]
+
+        # Warm start: repeat previous solution shifted by one
+        x0 = np.tile(self.prev_control, N)
+
+        from scipy.optimize import minimize
+        res = minimize(
+            lambda u: 0.5 * u @ H @ u + g @ u,
+            x0,
+            method="L-BFGS-B",
+            bounds=bounds,
+            options={"maxiter": 500, "ftol": 1e-12},
+        )
+
+        if not res.success:
+            return None
+
+        return res.x.reshape(N, nu)

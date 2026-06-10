@@ -1,0 +1,6 @@
+__pycache__/
+*.py[cod]
+*.gif
+*.png
+*.mp4
+.pytest_cache/
