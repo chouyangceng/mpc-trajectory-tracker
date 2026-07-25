@@ -73,6 +73,17 @@ class TestStanley:
         u = ctrl.solve(state, ref)
         assert abs(u[0, 1]) < 0.5
 
+    def test_uses_nearest_reference_point(self):
+        ctrl = StanleyController(wheelbase=2.5)
+        state = np.array([5.0, 0.0, 5.0, 0.0])
+        ref = np.array([
+            [0.0, 3.0, 5.0, 0.0],
+            [5.0, 0.0, 5.0, 0.0],
+            [10.0, 0.0, 5.0, 0.0],
+        ])
+        u = ctrl.solve(state, ref)
+        assert abs(u[0, 1]) < 0.1
+
 
 class TestPurePursuit:
     def test_returns_control(self):

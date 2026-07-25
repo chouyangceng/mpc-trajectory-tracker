@@ -45,8 +45,11 @@ class StanleyController(Controller):
         N = len(ref_traj) - 1
         x, y, v, psi = state
 
-        # Use first reference point as target
-        rx, ry, rv, rpsi = ref_traj[0]
+        # Use the closest reference point as target; the first point may be
+        # behind the vehicle after a few simulation steps.
+        distances = (ref_traj[:, 0] - x) ** 2 + (ref_traj[:, 1] - y) ** 2
+        target_idx = int(np.argmin(distances))
+        rx, ry, rv, rpsi = ref_traj[target_idx]
 
         # Cross-track error (signed)
         dx = rx - x

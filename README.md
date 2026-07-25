@@ -15,7 +15,7 @@ Three trajectory tracking controllers (LTV-MPC, Stanley, Pure Pursuit) implement
 本项目实现了自动驾驶轨迹跟踪控制的三代经典算法，从几何到最优化，完整覆盖控制理论栈：
 
 - **Pure Pursuit（几何法）**：最简路径跟踪，预瞄点 → 圆弧 → 转向角，广泛应用于 ROS Navigation 和农业机器人
-- **Stanley（几何+反馈）**：DARPA 挑战赛冠军算法，综合考虑横向偏差和航向偏差，纠正速度快
+- **Stanley（几何+反馈）**：DARPA 挑战赛冠军算法，综合考虑横向偏差和航向偏差，纠正速度快；每帧自动选择最近参考点，避免车辆行驶后仍追踪轨迹起点
 - **MPC（最优化法）**：LTV-MPC 滚动时域优化，包含 QP 构建、约束处理和预测模型，是 Apollo 轨迹跟踪的标准方案
 
 项目还包括：
