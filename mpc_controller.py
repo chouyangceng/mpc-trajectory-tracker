@@ -6,10 +6,12 @@ Solves a constrained QP at each timestep:
          u_min ≤ u_k ≤ u_max
 """
 
+from typing import Optional
+
 import numpy as np
-from typing import Tuple, Optional
-from vehicle_model import BicycleModel
+
 from controllers.base import Controller
+from vehicle_model import BicycleModel
 
 
 class MPCController(Controller):
@@ -40,7 +42,7 @@ class MPCController(Controller):
     def name(self) -> str:
         return f"MPC (N={self.N})"
 
-    def _build_qp(self, state: np.ndarray, ref_traj: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+    def _build_qp(self, state: np.ndarray, ref_traj: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """Construct dense QP matrices via state-space rollout.
 
         ref_traj shape: (N+1, nx) — reference states for k=0..N
@@ -50,26 +52,14 @@ class MPCController(Controller):
 
         Cost = Σ||zk - ref_k||²_Q + Σ||uk||²_R + Σ||uk - u_{k-1}||²_Rd
         """
-        N, nx, nu = self.N, self.nx, self.nu
+        N, nu = self.N, self.nu
 
         # Linearize once around current state (not re-linearizing along horizon)
         A, B = self.model.linearize(state, self.prev_control)
 
+        Phi, Gamma = self._prediction_matrices(A, B)
+
         # ---- Build Gamma matrix: Z = Gamma * U + (Phi * z0) ----
-        # Gamma shape: (N * nx) x (N * nu)
-        # Gamma(i,j) block = A^{i-1-j} * B  for i > j, else 0
-        Gamma = np.zeros((N * nx, N * nu))
-        for i in range(N):          # state row block
-            for j in range(i + 1):  # control col block (causal: j <= i)
-                power = i - 1 - j
-                if power >= 0:
-                    Gamma[i * nx:(i + 1) * nx, j * nu:(j + 1) * nu] = np.linalg.matrix_power(A, power) @ B
-
-        # ---- Build Phi matrix: free response ----
-        Phi = np.zeros((N * nx, nx))
-        for i in range(N):
-            Phi[i * nx:(i + 1) * nx, :] = np.linalg.matrix_power(A, i + 1)
-
         # ---- Cost matrices ----
         # Qbar: block diag(Q, Q, ..., Q_terminal)
         Qbar = np.kron(np.eye(N), self.Q)
@@ -103,6 +93,19 @@ class MPCController(Controller):
         g = g.flatten()
 
         return H, g
+
+    def _prediction_matrices(self, A: np.ndarray, B: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """Return lifted matrices whose prediction matches recursive rollout exactly."""
+        N, nx, nu = self.N, self.nx, self.nu
+        Phi = np.zeros((N * nx, nx))
+        Gamma = np.zeros((N * nx, N * nu))
+        for i in range(N):
+            Phi[i * nx:(i + 1) * nx, :] = np.linalg.matrix_power(A, i + 1)
+            for j in range(i + 1):
+                Gamma[i * nx:(i + 1) * nx, j * nu:(j + 1) * nu] = (
+                    np.linalg.matrix_power(A, i - j) @ B
+                )
+        return Phi, Gamma
 
     def solve(self, state: np.ndarray, ref_traj: np.ndarray,
               prev_control: np.ndarray = None) -> Optional[np.ndarray]:

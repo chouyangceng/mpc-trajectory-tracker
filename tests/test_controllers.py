@@ -31,6 +31,23 @@ class TestMPCController:
         assert H.shape == (20, 20)  # horizon=10, nu=2
         assert g.shape == (20,)
 
+    def test_lifted_prediction_matches_recursive_rollout(self):
+        model = BicycleModel(wheelbase=2.5, dt=0.1)
+        mpc = MPCController(model, horizon=4)
+        state = np.array([1.0, -0.5, 6.0, 0.1])
+        controls = np.array([[0.2, 0.03], [-0.1, -0.02], [0.0, 0.01], [0.3, 0.0]])
+        A, B = model.linearize(state, mpc.prev_control)
+        Phi, Gamma = mpc._prediction_matrices(A, B)
+
+        lifted = (Phi @ state + Gamma @ controls.ravel()).reshape(mpc.N, mpc.nx)
+        recursive = []
+        z = state.copy()
+        for control in controls:
+            z = A @ z + B @ control
+            recursive.append(z.copy())
+
+        assert np.allclose(lifted, recursive)
+
     def test_solves_valid_control(self):
         model = BicycleModel(wheelbase=2.5, dt=0.1)
         mpc = MPCController(model, horizon=10)

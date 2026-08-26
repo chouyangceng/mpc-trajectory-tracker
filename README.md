@@ -17,6 +17,7 @@ Three trajectory tracking controllers (LTV-MPC, Stanley, Pure Pursuit) implement
 - **Pure Pursuit（几何法）**：最简路径跟踪，预瞄点 → 圆弧 → 转向角，广泛应用于 ROS Navigation 和农业机器人
 - **Stanley（几何+反馈）**：DARPA 挑战赛冠军算法，综合考虑横向偏差和航向偏差，纠正速度快；每帧自动选择最近参考点，避免车辆行驶后仍追踪轨迹起点
 - **MPC（最优化法）**：LTV-MPC 滚动时域优化，包含 QP 构建、约束处理和预测模型，是 Apollo 轨迹跟踪的标准方案
+- **解析预测一致性**：提升后的 `Phi/Gamma` 矩阵逐步与递归状态展开交叉验证，防止首步控制遗漏和时域错位
 
 项目还包括：
 - **动力学自行车模型**（6-DOF）：加入轮胎侧偏刚度，支持高速场景
@@ -108,7 +109,7 @@ pytest tests/ -v
 │   └── pure_pursuit.py       # Pure Pursuit with adaptive look-ahead
 ├── sim_demo.py               # Multi-trajectory simulation + comparison
 ├── tests/
-│   └── test_controllers.py   # pytest unit tests (17 tests)
+│   └── test_controllers.py   # pytest unit tests (18 tests)
 └── requirements.txt
 ```
 
