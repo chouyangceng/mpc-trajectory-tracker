@@ -97,8 +97,8 @@ class DynamicBicycleModel(BicycleModel):
             alpha_r = -(vy - self.lr * omega) / max(abs(v), 0.1)
 
         # Linear tire forces
-        Fyf = -self.Cf * alpha_f
-        Fyr = -self.Cr * alpha_r
+        Fyf = self.Cf * alpha_f
+        Fyr = self.Cr * alpha_r
 
         # Equations of motion
         x_next = x + (v * np.cos(psi) - vy * np.sin(psi)) * dt
@@ -149,4 +149,3 @@ class DynamicBicycleModel(BicycleModel):
     def to_4dof(state_6dof):
         """Drop vy, omega to get 4-DOF state for comparison/plotting."""
         return state_6dof[:4]
-

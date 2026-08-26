@@ -127,8 +127,10 @@ def run_simulation(traj_gen, total_time=20.0, model=None, controller=None,
 
         state = model.step(state, control_noisy)
 
-        ref_state = traj_gen(t)
-        history["t"].append(t)
+        # ``state`` has already advanced one integration step, so compare it
+        # with the reference at the same physical time rather than at ``t``.
+        ref_state = traj_gen(t + dt)
+        history["t"].append(t + dt)
         history["x"].append(state[0])
         history["y"].append(state[1])
         history["v"].append(state[2])
@@ -376,9 +378,9 @@ def prediction_horizon_demo(save_path=None):
     # Rollout the prediction
     pred_states = [state.copy()]
     z = state.copy()
-    A, B = model.linearize(state, prev_control)
+    A, B, c = mpc._affine_model(state, prev_control)
     for k in range(mpc.N):
-        z = A @ z + B @ u_seq[k]
+        z = A @ z + B @ u_seq[k] + c
         pred_states.append(z.copy())
 
     fig, ax = plt.subplots(figsize=(10, 8))

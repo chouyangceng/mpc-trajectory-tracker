@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from vehicle_model import BicycleModel, DynamicBicycleModel
 from mpc_controller import MPCController
 from controllers import StanleyController, PurePursuitController
-from sim_demo import double_lane_change, circle
+from sim_demo import double_lane_change, circle, run_simulation
 
 
 def _ref_traj_n(n=21):
@@ -44,6 +44,36 @@ class TestMPCController:
         z = state.copy()
         for control in controls:
             z = A @ z + B @ control
+            recursive.append(z.copy())
+
+        assert np.allclose(lifted, recursive)
+
+    def test_affine_linearization_matches_nonlinear_model_at_operating_point(self):
+        model = BicycleModel(wheelbase=2.7, dt=0.1)
+        mpc = MPCController(model, horizon=4)
+        state = np.array([12.0, -4.0, 7.0, 0.6])
+        control = np.array([0.3, 0.12])
+
+        A, B, c = mpc._affine_model(state, control)
+
+        assert np.allclose(A @ state + B @ control + c, model.step(state, control))
+        assert np.linalg.norm(c) > 0.1  # Non-zero pose requires an affine offset.
+
+    def test_lifted_affine_offset_matches_recursive_rollout(self):
+        model = BicycleModel(wheelbase=2.5, dt=0.1)
+        mpc = MPCController(model, horizon=4)
+        state = np.array([10.0, -3.0, 6.0, 0.4])
+        control = np.array([0.1, 0.05])
+        A, B, c = mpc._affine_model(state, control)
+        Phi, Gamma = mpc._prediction_matrices(A, B)
+        offset = mpc._prediction_offset(A, c)
+        controls = np.tile(control, (mpc.N, 1))
+
+        lifted = (Phi @ state + Gamma @ controls.ravel() + offset).reshape(mpc.N, mpc.nx)
+        recursive = []
+        z = state.copy()
+        for item in controls:
+            z = A @ z + B @ item + c
             recursive.append(z.copy())
 
         assert np.allclose(lifted, recursive)
@@ -144,6 +174,14 @@ class TestDynamicModel:
         assert A.shape == (6, 6)
         assert B.shape == (6, 2)
 
+    def test_positive_steering_produces_positive_lateral_and_yaw_response(self):
+        model = DynamicBicycleModel(dt=0.01)
+        state = np.array([0.0, 0.0, 12.0, 0.0, 0.0, 0.0])
+        next_state = model.step(state, np.array([0.0, 0.04]))
+
+        assert next_state[4] > 0.0
+        assert next_state[5] > 0.0
+
 
 class TestObstacleMPC:
     def test_solves_with_obstacle(self):
@@ -179,6 +217,27 @@ class TestObstacleMPC:
 
 
 class TestTrajectories:
+    def test_simulation_compares_advanced_state_with_advanced_reference(self):
+        class ZeroController:
+            N = 2
+
+            def solve(self, state, ref_traj, prev_control=None):
+                return np.zeros((self.N, 2))
+
+        speed = 5.0
+
+        def straight(t):
+            return np.array([speed * t, 0.0, speed, 0.0])
+
+        history = run_simulation(
+            straight,
+            total_time=0.5,
+            model=BicycleModel(dt=0.1),
+            controller=ZeroController(),
+        )
+        assert np.allclose(history["x"], history["ref_x"])
+        assert np.allclose(history["y"], history["ref_y"])
+
     def test_dlc_initial_position(self):
         r = double_lane_change(0)
         assert r[0] == 0.0

@@ -55,9 +55,10 @@ class MPCController(Controller):
         N, nu = self.N, self.nu
 
         # Linearize once around current state (not re-linearizing along horizon)
-        A, B = self.model.linearize(state, self.prev_control)
+        A, B, c = self._affine_model(state, self.prev_control)
 
         Phi, Gamma = self._prediction_matrices(A, B)
+        affine_offset = self._prediction_offset(A, c)
 
         # ---- Build Gamma matrix: Z = Gamma * U + (Phi * z0) ----
         # ---- Cost matrices ----
@@ -78,7 +79,7 @@ class MPCController(Controller):
         z0 = state.ravel()                         # (nx,)
 
         # Free response (without control)
-        Z_free = (Phi @ z0).ravel()                 # (N*nx,)
+        Z_free = (Phi @ z0).ravel() + affine_offset # (N*nx,)
         error_free = Z_free - Z_ref                # (N*nx,)
 
         # H = 2 * (Gamma^T Qbar Gamma + Rbar + D_diff^T Rdbar D_diff)
@@ -106,6 +107,31 @@ class MPCController(Controller):
                     np.linalg.matrix_power(A, i - j) @ B
                 )
         return Phi, Gamma
+
+    def _affine_model(
+        self,
+        state: np.ndarray,
+        control: np.ndarray,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Return ``A, B, c`` so the local model is ``z+ = A z + B u + c``.
+
+        A Jacobian of a nonlinear model is not a complete absolute-state
+        prediction.  The affine term anchors it at the operating point and
+        prevents a non-zero pose or heading from being interpreted as a
+        homogeneous linear system through the origin.
+        """
+        A, B = self.model.linearize(state, control)
+        c = self.model.step(state, control) - A @ state - B @ control
+        return A, B, c
+
+    def _prediction_offset(self, A: np.ndarray, c: np.ndarray) -> np.ndarray:
+        """Lift a constant affine term across the complete prediction horizon."""
+        offset = np.zeros(self.N * self.nx)
+        accumulated = np.zeros(self.nx)
+        for index in range(self.N):
+            accumulated = A @ accumulated + c
+            offset[index * self.nx:(index + 1) * self.nx] = accumulated
+        return offset
 
     def solve(self, state: np.ndarray, ref_traj: np.ndarray,
               prev_control: np.ndarray = None) -> Optional[np.ndarray]:

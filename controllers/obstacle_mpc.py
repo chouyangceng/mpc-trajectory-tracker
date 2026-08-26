@@ -58,14 +58,14 @@ class ObstacleAwareMPC(_mpc_module.MPCController):
         bounds = [(self.u_min[j], self.u_max[j]) for _ in range(N) for j in range(nu)]
         x0 = np.tile(self.prev_control, N)
 
-        A, B = self.model.linearize(state, self.prev_control)
+        A, B, c = self._affine_model(state, self.prev_control)
 
         def total_cost(u_flat):
             u = u_flat.reshape(N, nu)
             cost = 0.5 * u_flat @ H @ u_flat + g @ u_flat
             z = state.copy()
             for k in range(N):
-                z = A @ z + B @ u[k]
+                z = A @ z + B @ u[k] + c
                 for cx, cy, r in self.obstacles:
                     dist = np.hypot(z[0] - cx, z[1] - cy)
                     if dist < self.safe_dist + r:
