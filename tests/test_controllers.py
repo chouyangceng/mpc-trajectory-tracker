@@ -1,8 +1,10 @@
 """Unit tests for trajectory tracking controllers."""
 
-import numpy as np
-import sys
+import json
 import os
+import sys
+
+import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 
 from vehicle_model import BicycleModel, DynamicBicycleModel
@@ -271,3 +273,14 @@ class TestTrajectories:
     def test_circle_quarter(self):
         r = circle(np.pi * 12.5 / 6.0)  # quarter of 25m radius circle at 6m/s
         assert r[0] > 0
+
+
+def test_rate_constraint_study_writes_bounded_reproducible_outputs(tmp_path):
+    from experiments.rate_constraint_study import run
+
+    metrics = run(tmp_path, total_time=3.5, horizon=8)
+    assert metrics["rate_constrained"]["peak_steering_rate_rad_s"] <= 0.8 + 1e-6
+    assert metrics["loose_rate_bound"]["peak_steering_rate_rad_s"] > 0.8
+    assert json.loads((tmp_path / "metrics.json").read_text()) == metrics
+    assert (tmp_path / "trace.csv").stat().st_size > 500
+    assert (tmp_path / "rate_constraint_study.png").stat().st_size > 1000

@@ -30,6 +30,10 @@ def _metrics(history, dt):
 
 
 def run(output_dir="artifacts/rate-constraint-study", total_time=6.0, horizon=12):
+    if not np.isfinite(total_time) or total_time <= 0:
+        raise ValueError("total_time must be finite and positive")
+    if not isinstance(horizon, int) or isinstance(horizon, bool) or horizon <= 0:
+        raise ValueError("horizon must be a positive integer")
     output = Path(output_dir)
     output.mkdir(parents=True, exist_ok=True)
     histories = {}
