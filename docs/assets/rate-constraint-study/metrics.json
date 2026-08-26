@@ -1,0 +1,15 @@
+{
+  "rate_constrained": {
+    "position_rmse_m": 0.5867130368295667,
+    "position_peak_error_m": 1.8701112604451655,
+    "peak_steering_rate_rad_s": 0.800000000000001,
+    "steering_rms_rad": 0.1359728248036092
+  },
+  "loose_rate_bound": {
+    "position_rmse_m": 0.6070180131561963,
+    "position_peak_error_m": 1.5038417550646035,
+    "peak_steering_rate_rad_s": 6.6656795948810466,
+    "steering_rms_rad": 0.22279361943028428
+  },
+  "tracking_rmse_cost_ratio": 0.9665496313345733
+}

@@ -4,6 +4,7 @@ Solves a constrained QP at each timestep:
     min  Σ ||z_k - z_ref_k||²_Q  +  Σ ||u_k - u_ref_k||²_R  +  Σ ||u_k - u_{k-1}||²_Rd
     s.t. z_{k+1} = A z_k + B u_k   (linearized bicycle model)
          u_min ≤ u_k ≤ u_max
+         -du_max ≤ u_k - u_{k-1} ≤ du_max
 """
 
 from typing import Optional
@@ -24,6 +25,7 @@ class MPCController(Controller):
         Rd: np.ndarray = None,
         u_min: np.ndarray = None,
         u_max: np.ndarray = None,
+        du_max: np.ndarray = None,
     ):
         self.model = model
         self.N = horizon
@@ -35,6 +37,13 @@ class MPCController(Controller):
         self.Rd = Rd if Rd is not None else np.diag([0.05, 0.2])
         self.u_min = u_min if u_min is not None else np.array([-3.0, -0.6])
         self.u_max = u_max if u_max is not None else np.array([1.5, 0.6])
+        self.du_max = np.asarray(
+            du_max if du_max is not None else [0.5, 0.08],
+            dtype=float,
+        )
+        if self.du_max.shape != (self.nu,) or np.any(~np.isfinite(self.du_max)) \
+                or np.any(self.du_max <= 0):
+            raise ValueError("du_max must contain one positive finite limit per control")
 
         self.prev_control = np.zeros(self.nu)
 
@@ -147,17 +156,31 @@ class MPCController(Controller):
 
         # Warm start: repeat previous solution shifted by one
         x0 = np.tile(self.prev_control, N)
+        objective_scale = max(float(np.max(np.abs(H))), float(np.max(np.abs(g))), 1.0)
 
         from scipy.optimize import minimize
         res = minimize(
-            lambda u: 0.5 * u @ H @ u + g @ u,
+            lambda u: (0.5 * u @ H @ u + g @ u) / objective_scale,
             x0,
-            method="L-BFGS-B",
+            jac=lambda u: (H @ u + g) / objective_scale,
+            method="SLSQP",
             bounds=bounds,
-            options={"maxiter": 500, "ftol": 1e-12},
+            constraints=[self._rate_constraint()],
+            options={"maxiter": 500, "ftol": 1e-10},
         )
 
         if not res.success:
             return None
 
         return res.x.reshape(N, nu)
+
+    def _rate_constraint(self):
+        """Linear hard bounds on ``u[0]-u_prev`` and successive increments."""
+        from scipy.optimize import LinearConstraint
+
+        size = self.N * self.nu
+        difference = np.eye(size) - np.eye(size, k=-self.nu)
+        previous = np.zeros(size)
+        previous[:self.nu] = self.prev_control
+        limits = np.tile(self.du_max, self.N)
+        return LinearConstraint(difference, previous - limits, previous + limits)

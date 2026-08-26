@@ -1,9 +1,8 @@
 """Obstacle-Aware MPC — adds collision avoidance as soft constraints.
 
 Extends the standard LTV-MPC with circular obstacle repulsion terms
-in the cost function. Unlike hard constraints (which make the QP non-convex),
-soft constraints keep the problem solvable with L-BFGS-B while strongly
-penalizing proximity to obstacles.
+in the cost function. The repulsion term makes the optimization non-convex;
+SLSQP retains the base controller's hard input and input-increment constraints.
 
 Cost = tracking_error + control_effort + Σ obstacle_repulsion(z_k)
 
@@ -31,11 +30,12 @@ class ObstacleAwareMPC(_mpc_module.MPCController):
         Rd: np.ndarray = None,
         u_min: np.ndarray = None,
         u_max: np.ndarray = None,
+        du_max: np.ndarray = None,
         obstacles: List[Tuple[float, float, float]] = None,
         obstacle_weight: float = 500.0,
         safe_distance: float = 2.0,
     ):
-        super().__init__(model, horizon, Q, R, Rd, u_min, u_max)
+        super().__init__(model, horizon, Q, R, Rd, u_min, u_max, du_max)
         self.obstacles = obstacles if obstacles is not None else []
         self.obs_weight = obstacle_weight
         self.safe_dist = safe_distance
@@ -56,9 +56,17 @@ class ObstacleAwareMPC(_mpc_module.MPCController):
         N, nu, nx = self.N, self.nu, self.nx
         H, g = self._build_qp(state, ref_traj)
         bounds = [(self.u_min[j], self.u_max[j]) for _ in range(N) for j in range(nu)]
-        x0 = np.tile(self.prev_control, N)
+        # The obstacle term is non-convex. Start from the feasible solution of
+        # the convex tracking QP instead of a repeated constant command.
+        tracking_solution = super().solve(state, ref_traj, self.prev_control)
+        x0 = (
+            tracking_solution.ravel()
+            if tracking_solution is not None
+            else np.tile(self.prev_control, N)
+        )
 
         A, B, c = self._affine_model(state, self.prev_control)
+        objective_scale = max(float(np.max(np.abs(H))), float(np.max(np.abs(g))), 1.0)
 
         def total_cost(u_flat):
             u = u_flat.reshape(N, nu)
@@ -71,15 +79,16 @@ class ObstacleAwareMPC(_mpc_module.MPCController):
                     if dist < self.safe_dist + r:
                         violation = self.safe_dist + r - dist
                         cost += self.obs_weight * violation ** 2
-            return cost
+            return cost / objective_scale
 
         from scipy.optimize import minimize
         res = minimize(
             total_cost,
             x0,
-            method="L-BFGS-B",
+            method="SLSQP",
             bounds=bounds,
-            options={"maxiter": 500, "ftol": 1e-12},
+            constraints=[self._rate_constraint()],
+            options={"maxiter": 500, "ftol": 1e-10},
         )
 
         if not res.success:

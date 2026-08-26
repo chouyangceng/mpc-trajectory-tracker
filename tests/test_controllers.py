@@ -86,6 +86,8 @@ class TestMPCController:
         u = mpc.solve(state, ref)
         assert u is not None
         assert u.shape == (10, 2)
+        increments = np.diff(np.vstack((np.zeros(2), u)), axis=0)
+        assert np.all(np.abs(increments) <= mpc.du_max + 1e-6)
         # Within bounds
         assert np.all(u[:, 0] >= -3.0) and np.all(u[:, 0] <= 1.5)
         assert np.all(u[:, 1] >= -0.6) and np.all(u[:, 1] <= 0.6)
@@ -101,6 +103,22 @@ class TestMPCController:
         assert u is not None
         assert np.all(u[:, 0] >= -2.0) and np.all(u[:, 0] <= 1.0)
         assert np.all(u[:, 1] >= -0.5) and np.all(u[:, 1] <= 0.5)
+
+    def test_obeys_hard_control_increment_constraints(self):
+        model = BicycleModel(wheelbase=2.5, dt=0.1)
+        limits = np.array([0.2, 0.03])
+        previous = np.array([0.4, -0.1])
+        mpc = MPCController(model, horizon=6, du_max=limits)
+        u = mpc.solve(_initial_state(), _ref_traj_n(7), previous)
+        assert u is not None
+        increments = np.diff(np.vstack((previous, u)), axis=0)
+        assert np.all(np.abs(increments) <= limits + 1e-6)
+
+    def test_rejects_invalid_increment_limits(self):
+        import pytest
+
+        with pytest.raises(ValueError):
+            MPCController(BicycleModel(), du_max=np.array([0.1, 0.0]))
 
 
 class TestStanley:
@@ -194,6 +212,8 @@ class TestObstacleMPC:
         u = mpc.solve(state, ref)
         assert u is not None
         assert u.shape == (10, 2)
+        increments = np.diff(np.vstack((np.zeros(2), u)), axis=0)
+        assert np.all(np.abs(increments) <= mpc.du_max + 1e-6)
 
     def test_avoids_obstacle(self):
         from controllers.obstacle_mpc import ObstacleAwareMPC

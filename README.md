@@ -17,6 +17,7 @@ Three trajectory tracking controllers (LTV-MPC, Stanley, Pure Pursuit) implement
 - **Pure Pursuit（几何法）**：最简路径跟踪，预瞄点 → 圆弧 → 转向角，广泛应用于 ROS Navigation 和农业机器人
 - **Stanley（几何+反馈）**：DARPA 挑战赛冠军算法，综合考虑横向偏差和航向偏差，纠正速度快；每帧自动选择最近参考点，避免车辆行驶后仍追踪轨迹起点
 - **MPC（最优化法）**：LTV-MPC 滚动时域优化，包含 QP 构建、约束处理和预测模型，是 Apollo 轨迹跟踪的标准方案
+- **执行器变化率硬约束**：默认每 0.1 s 将加速度变化限制为 0.5 m/s²、转向变化限制为 0.08 rad；与 `Rd` 平滑代价分开，保证预测时域内每一步都满足执行器增量边界
 - **解析预测一致性**：提升后的 `Phi/Gamma` 矩阵逐步与递归状态展开交叉验证，防止首步控制遗漏和时域错位
 - **仿射线性化一致性**：使用 `z⁺ = Az + Bu + c` 锚定非零位置和航向处的局部模型，预测图、标准 MPC 与避障 MPC 共用同一传播公式
 - **时间对齐评估**：积分后的车辆状态与 `t+dt` 参考点比较，消除原先凭空引入的 `v·dt` 位置误差
@@ -49,6 +50,9 @@ python sim_demo.py --compare
 # 扰动鲁棒性测试
 python sim_demo.py --disturb
 
+# 执行器转向速率约束对照实验
+python -m experiments.rate_constraint_study
+
 # 动画输出
 python sim_demo.py --animate mpc
 
@@ -69,7 +73,7 @@ pytest tests/ -v
 
 1. **线性化**：在当前状态处线性化运动学自行车模型
 2. **QP 构建**：在 N 步时域上构建二次规划——最小化：状态跟踪误差 + 控制量 + 控制变化率
-3. **约束求解**：L-BFGS-B 求解带约束 QP（[a, δ] 箱式约束）
+3. **约束求解**：SLSQP 求解带约束 QP（[a, δ] 箱式约束 + 逐步控制增量硬约束）
 4. **滚动时域**：仅施加第一个最优控制；下一步重新规划
 
 非线性模型的 Jacobian 不能单独作为绝对状态模型。实现显式计算
@@ -121,6 +125,15 @@ pytest tests/ -v
 ---
 
 ## Controller Comparison / 控制器对比
+
+### 执行器速率约束研究
+
+固定 0.1 s 步长、12 步预测时域的 6 秒紧急避障实验，对比默认硬速率边界与接近未限速的
+控制器。硬约束把峰值转向速率从 **6.67 rad/s** 限制为 **0.80 rad/s**，位置 RMSE 从
+0.607 m 降至 0.587 m，但峰值误差从 1.50 m 增至 1.87 m，展示执行器可实现性、瞬态峰值
+和整体误差之间不能只看单一指标的权衡。结果来自运动学仿真，不代表实车执行器能力。
+
+![Actuator rate constraint study](docs/assets/rate-constraint-study/rate_constraint_study.png)
 
 | 特性 | MPC | Stanley | Pure Pursuit |
 |------|-----|---------|-------------|
